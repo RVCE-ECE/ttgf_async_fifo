@@ -1,20 +1,11 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
-
 ## How it works
 
-Explain how your project works
+An 8-bit, four-entry asynchronous FIFO transfers data between independent write and read clocks. Registered Gray pointers cross clock domains through two-stage synchronizers. Full and empty flags are registered in their local domains. Writes when full and reads when empty are ignored. The output holds the last accepted read value. Reset clears pointers and output, not the storage array. Both domains share reset with local synchronized release.
 
 ## How to test
 
-Explain how to use your project
+Use clk as write clock and uio[0] as read clock. Initial target is 1 MHz for both clocks. UI is write data; UO is registered read data. UIO[1] enables writes and UIO[2] enables reads; UIO[3] is full and UIO[4] is empty (configure external pins as inputs for these outputs). Keep ena high and stable during use. Assert rst_n low, release it, and run both clocks for at least five cycles before traffic. Supply stable data and write enable before a write rising edge, only when full is low. Assert read enable before a read rising edge, only when empty is low; sample output after the edge. Fill four entries, attempt a fifth, then read and compare each entry in order. Allow several destination clock cycles for flags to reflect remote activity. Reset both domains before reuse. No independent reset of one domain is supported.
 
 ## External hardware
 
-List external hardware used in your project (e.g. PMOD, LED display, etc), if any
+Tiny Tapeout demo board and an independent external read clock source at compatible logic levels. Do not drive FULL or EMPTY externally.
