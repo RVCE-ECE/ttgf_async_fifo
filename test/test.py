@@ -1,40 +1,74 @@
-# SPDX-FileCopyrightText: © 2024 Tiny Tapeout
-# SPDX-License-Identifier: Apache-2.0
-
 import cocotb
-from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
-
+from cocotb.triggers import Timer
 
 @cocotb.test()
-async def test_project(dut):
-    dut._log.info("Start")
-
-    # Set the clock period to 10 us (100 KHz)
-    clock = Clock(dut.clk, 10, unit="us")
-    cocotb.start_soon(clock.start())
-
-    # Reset
-    dut._log.info("Reset")
+async def fifo_test(dut):
+    # Independently stepped clocks; no assumed synchrony or internal signals.
+    dut.clk.value = 0
+    dut.rst_n.value = 0
     dut.ena.value = 1
     dut.ui_in.value = 0
     dut.uio_in.value = 0
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 10)
+    async def tick(w=False, r=False, data=0, we=False, re=False):
+        ctrl = (2 if we else 0) | (4 if re else 0)
+        dut.ui_in.value = data
+        dut.uio_in.value = ctrl
+        dut.clk.value = 0
+        await Timer(200, unit='ns')
+        dut.clk.value = int(w)
+        dut.uio_in.value = ctrl | int(r)
+        await Timer(200, unit='ns')
+        dut.clk.value = 0
+        dut.uio_in.value = ctrl
+        await Timer(200, unit='ns')
+    def full(): return bool(int(dut.uio_out.value) & 8)
+    def empty(): return bool(int(dut.uio_out.value) & 16)
+    async def settle():
+        for _ in range(5):
+            await tick(w=True)
+            await tick(r=True)
+    await settle()
     dut.rst_n.value = 1
-
-    dut._log.info("Test project behavior")
-
-    # Set the input values you want to test
-    dut.ui_in.value = 20
-    dut.uio_in.value = 30
-
-    # Wait for one clock cycle to see the output values
-    await ClockCycles(dut.clk, 1)
-
-    # The following assersion is just an example of how to check the output values.
-    # Change it to match the actual expected output of your module:
-    assert dut.uo_out.value == 50
-
-    # Keep testing the module by changing the input values, waiting for
-    # one or more clock cycles, and asserting the expected output values.
+    await settle()
+    assert int(dut.uio_oe.value) == 0x18
+    assert empty() and not full() and int(dut.uo_out.value) == 0
+    for batch in range(12):
+        values = [(batch*19+i*53)&255 for i in range(4)]
+        for x in values:
+            assert not full()
+            await tick(w=True, data=x, we=True)
+        assert full()
+        await tick(w=True, data=0xEE, we=True) # overflow rejected
+        await settle()
+        assert not empty()
+        for x in values:
+            assert not empty()
+            await tick(r=True,re=True)
+            assert int(dut.uo_out.value) == x
+        assert empty()
+        await tick(r=True,re=True) # underflow rejected
+        assert int(dut.uo_out.value) == values[-1]
+        await settle()
+        assert not full()
+    # Overlapping activity with different edge schedules.
+    await tick(w=True,we=True,data=11)
+    await settle()
+    await tick(w=True,r=True,we=True,re=True,data=22)
+    assert int(dut.uo_out.value)==11
+    await settle()
+    await tick(r=True,re=True)
+    assert int(dut.uo_out.value)==22 and empty()
+    dut.ena.value=0
+    await tick(w=True,we=True,data=99)
+    await settle()
+    assert empty()
+    dut.ena.value=1
+    await tick(w=True,we=True,data=77)
+    await settle()
+    assert not empty()
+    dut.rst_n.value=0
+    await settle()
+    dut.rst_n.value=1
+    await settle()
+    assert empty() and not full() and int(dut.uo_out.value)==0
+    dut._log.info('FIFO order, wraparound, full/empty, overflow, underflow, concurrent transfer, disable and reset passed')
